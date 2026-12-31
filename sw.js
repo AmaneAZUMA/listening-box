@@ -1,0 +1,31 @@
+// app/ 以下の要求を受け、暗号化されたファイル x/… を端末内で復号して返す
+const VER='e8f9205da3', SHELL='box-shell-'+VER, AUDIO='armlisten-audio-1', ROOT=new URL('./',self.location).href;
+const PUB=['./','manifest.webmanifest','icons/icon-192.png','icons/apple-touch-icon.png'], ENC=["x/671d4c1fb259b67059c3c3a0a3cab0e5", "x/baeb69aae74f76155376a8b6cb7eb065", "x/54626bb869e0b9c467c8f425b60003ff", "x/f408be6498b15e5f5e76834b04eaf456", "x/34c7aef52c489f73fb3a71c806671420"];
+const TYPE={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',mp3:'audio/mpeg'};
+self.addEventListener('install',e=>e.waitUntil(caches.open(SHELL).then(c=>c.addAll([...PUB,...ENC].map(u=>new Request(ROOT+u,{cache:'reload'})))).then(()=>self.skipWaiting())));
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('box-shell-')&&x!==SHELL).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
+let K; const key=async()=>K||(K=await new Promise((ok,ng)=>{const o=indexedDB.open('box',1);o.onupgradeneeded=()=>o.result.createObjectStore('k');o.onerror=()=>ng(o.error);o.onsuccess=()=>{const r=o.result.transaction('k').objectStore('k').get('k');r.onsuccess=()=>{o.result.close();ok(r.result)};r.onerror=()=>ng(r.error)}}));
+const enc=new TextEncoder();
+async function name(k,p){ const b=new Uint8Array(await crypto.subtle.sign('HMAC',k.h,enc.encode(p))).slice(0,16); return 'x/'+[...b].map(v=>v.toString(16).padStart(2,'0')).join('') }
+const lockErr=()=>Object.assign(new Error('lock'),{lock:true});
+async function open(k,p,buf){ try{return await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.slice(0,12),additionalData:enc.encode(p)},k.a,buf.slice(12))}catch(e){throw lockErr()} }
+// 再生は同じファイルを少しずつ何度も求めるので、直前に復号したものを覚えておく
+const recent=new Map();
+function audioData(k,p){ let v=recent.get(p); if(v){recent.delete(p);recent.set(p,v);return v}
+  v=(async()=>{const r=await fetch(ROOT+await name(k,p)); if(!r.ok)throw new Error(r.status); return open(k,p,await r.arrayBuffer())})();
+  recent.set(p,v); v.catch(()=>recent.delete(p)); while(recent.size>4)recent.delete(recent.keys().next().value); return v }
+function part(req,b){ const n=b.byteLength??b.size, m=/^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range')||''), H={'Content-Type':'audio/mpeg','Accept-Ranges':'bytes'};
+  if(!m||m[1]===''&&m[2]==='')return new Response(b,{headers:{...H,'Content-Length':String(n)}});
+  const s=m[1]===''?Math.max(0,n-+m[2]):+m[1], t=m[1]===''||m[2]===''?n-1:Math.min(+m[2],n-1);
+  if(s>=n||t<s)return new Response(null,{status:416,headers:{'Content-Range':`bytes */${n}`}});
+  return new Response(b.slice(s,t+1),{status:206,headers:{...H,'Content-Length':String(t-s+1),'Content-Range':`bytes ${s}-${t}/${n}`}}) }
+async function audio(req,p){ const hit=await (await caches.open(AUDIO)).match(req.url,{ignoreSearch:true}); if(hit)return part(req,await hit.blob());
+  const k=await key(); if(!k)return new Response(null,{status:403}); try{return part(req,await audioData(k,p))}catch(e){return e.lock?new Response(null,{status:403}):Response.error()} }
+async function net(url,ms=4000){ const c=await caches.open(SHELL); try{ const r=await Promise.race([fetch(url,{cache:'no-cache'}),new Promise((_,x)=>setTimeout(()=>x(new Error('timeout')),ms))]); if(!r.ok)throw new Error(r.status); await c.put(url,r.clone()); return r }catch(e){ const h=await c.match(url); if(h)return h; throw e } }
+async function page(req,p){ const nav=req.mode==='navigate', back=()=>nav?Response.redirect(ROOT+'?lock=1',302):new Response(null,{status:403});
+  try{ const k=await key(); if(!k){K=undefined;return back()} const r=await net(ROOT+await name(k,p)); return new Response(await open(k,p,await r.arrayBuffer()),{headers:{'Content-Type':TYPE[p.split('.').pop()]||'application/octet-stream','Cache-Control':'no-store'}}) }
+  catch(e){ if(e.lock){K=undefined;return back()} return Response.error() } }
+self.addEventListener('fetch',e=>{ const u=new URL(e.request.url); if(e.request.method!=='GET'||!u.href.startsWith(ROOT))return; const p=decodeURIComponent(u.href.slice(ROOT.length).split(/[?#]/)[0]);
+  if(p.startsWith('app/')){const q=p.slice(4)||'index.html'; e.respondWith(q.startsWith('audio/')?audio(e.request,q):page(e.request,q))}
+  else if(p===''||p==='index.html')e.respondWith(net(ROOT).catch(()=>Response.error()));
+  else if(PUB.includes(p))e.respondWith(net(ROOT+p).catch(()=>Response.error())) });
