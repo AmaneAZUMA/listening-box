@@ -1,5 +1,5 @@
 // app/ 以下の要求を受け、暗号化されたファイル x/… を端末内で復号して返す
-const VER='e8f9205da3', SHELL='box-shell-'+VER, AUDIO='armlisten-audio-1', ROOT=new URL('./',self.location).href;
+const VER='866236dfca', SHELL='box-shell-'+VER, AUDIO='armlisten-audio-1', ROOT=new URL('./',self.location).href;
 const PUB=['./','manifest.webmanifest','icons/icon-192.png','icons/apple-touch-icon.png'], ENC=["x/671d4c1fb259b67059c3c3a0a3cab0e5", "x/baeb69aae74f76155376a8b6cb7eb065", "x/54626bb869e0b9c467c8f425b60003ff", "x/f408be6498b15e5f5e76834b04eaf456", "x/34c7aef52c489f73fb3a71c806671420"];
 const TYPE={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',mp3:'audio/mpeg'};
 self.addEventListener('install',e=>e.waitUntil(caches.open(SHELL).then(c=>c.addAll([...PUB,...ENC].map(u=>new Request(ROOT+u,{cache:'reload'})))).then(()=>self.skipWaiting())));

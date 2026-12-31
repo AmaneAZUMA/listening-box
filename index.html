@@ -10,9 +10,11 @@ const $=s=>document.querySelector(s), un=s=>Uint8Array.from(atob(s),c=>c.charCod
 const db=(mode,fn)=>new Promise((ok,ng)=>{const o=indexedDB.open('box',1);o.onupgradeneeded=()=>o.result.createObjectStore('k');o.onerror=()=>ng(o.error);o.onsuccess=()=>{const t=o.result.transaction('k',mode),r=fn(t.objectStore('k'));t.oncomplete=()=>{o.result.close();ok(r.result)};t.onerror=t.onabort=()=>ng(t.error)}});
 // 大文字小文字・空白・ハイフンの違いは無視する（set_pass.py と同じ規則）
 const norm=s=>s.normalize('NFKC').toLowerCase().replace(/[\s\-\u2010-\u2015\u2212]/g,'');
-async function ready(){ await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
+async function ready(){ if(navigator.onLine||!await navigator.serviceWorker.getRegistration())await navigator.serviceWorker.register('sw.js').catch(async x=>{if(!await navigator.serviceWorker.getRegistration())throw x}); await navigator.serviceWorker.ready;
   if(!navigator.serviceWorker.controller)await new Promise(ok=>{navigator.serviceWorker.addEventListener('controllerchange',ok,{once:true});setTimeout(ok,5000)}); }
-const enter=async()=>{ $('#w').textContent='開いています…'; $('#w').hidden=false; await ready(); if(!navigator.serviceWorker.controller){location.reload();return} location.replace('app/index.html'+location.hash) };
+const stuck=()=>{$('#f').hidden=true;$('#w').hidden=false;$('#w').innerHTML='<p>開けませんでした。電波のよい所で、もう一度試してください。プライベートブラウズでは開けません。</p><button onclick="location.reload()">もう一度試す</button>'};
+const enter=async()=>{ $('#w').textContent='開いています…'; $('#w').hidden=false; const t=setTimeout(stuck,40000);
+  try{ await ready(); clearTimeout(t); if(!navigator.serviceWorker.controller){ if(sessionStorage.getItem('again')){stuck();return} sessionStorage.setItem('again','1'); location.reload(); return } sessionStorage.removeItem('again'); location.replace('app/index.html'+location.hash) }catch(x){clearTimeout(t);stuck()} };
 const ask=t=>{$('#w').hidden=true;$('#f').hidden=false;$('#m').textContent=t||''};
 $('#v').onchange=e=>{$('#p').type=e.target.checked?'text':'password'};
 $('#f').onsubmit=async e=>{ e.preventDefault(); $('#b').disabled=true; $('#m').textContent='確かめています…'; let j;
