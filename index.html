@@ -12,20 +12,28 @@ const db=(mode,fn)=>new Promise((ok,ng)=>{const o=indexedDB.open('box',1);o.onup
 const norm=s=>s.normalize('NFKC').toLowerCase().replace(/[\s\-\u2010-\u2015\u2212]/g,'');
 async function ready(){ if(navigator.onLine||!await navigator.serviceWorker.getRegistration())await navigator.serviceWorker.register('sw.js').catch(async x=>{if(!await navigator.serviceWorker.getRegistration())throw x}); await navigator.serviceWorker.ready;
   if(!navigator.serviceWorker.controller)await new Promise(ok=>{navigator.serviceWorker.addEventListener('controllerchange',ok,{once:true});setTimeout(ok,5000)}); }
-const stuck=()=>{$('#f').hidden=true;$('#w').hidden=false;$('#w').innerHTML='<p>開けませんでした。電波のよい所で、もう一度試してください。プライベートブラウズでは開けません。</p><button onclick="location.reload()">もう一度試す</button>'};
-const enter=async()=>{ $('#w').textContent='開いています…'; $('#w').hidden=false; const t=setTimeout(stuck,40000);
-  try{ await ready(); clearTimeout(t); if(!navigator.serviceWorker.controller){ if(sessionStorage.getItem('again')){stuck();return} sessionStorage.setItem('again','1'); location.reload(); return } sessionStorage.removeItem('again'); location.replace('app/index.html'+location.hash) }catch(x){clearTimeout(t);stuck()} };
-const ask=t=>{$('#w').hidden=true;$('#f').hidden=false;$('#m').textContent=t||''};
+const stuck=w=>{$('#f').hidden=true;$('#w').hidden=false;$('#w').innerHTML='<p>開けませんでした。電波のよい所で、もう一度試してください。プライベートブラウズでは開けません。</p><p id="y"></p><button onclick="location.reload()">もう一度試す</button>';$('#y').textContent='理由: '+w};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+// 復号係に鍵を渡し、実際に復号できるかを聞く。返事がなければ null（古い版が動いている時）
+const check=raw=>new Promise(ok=>{const c=navigator.serviceWorker.controller; if(!c){ok(null);return} const ch=new MessageChannel(); ch.port1.onmessage=e=>ok(e.data); setTimeout(()=>ok(null),6000); c.postMessage({t:'check',raw},[ch.port2])});
+const enter=async raw=>{ $('#w').textContent='開いています…'; $('#w').hidden=false; let why='準備に失敗';
+  try{ await ready(); for(let i=0;i<6;i++){ const a=await check(raw);
+      if(a&&a.ok){location.replace('app/index.html'+location.hash);return}
+      if(a&&(a.why==='decrypt'||a.why==='nokey'))return ask('もう一度、合言葉を入れてください。（'+a.why+'）');
+      why=a?a.why:'復号係の返事なし'; const g=await navigator.serviceWorker.getRegistration(); if(g)await g.update().catch(()=>{}); await wait(1500) } }catch(x){why=String(x&&x.message||x)}
+  stuck(why) };
+const ask=t=>{$('#w').hidden=true;$('#f').hidden=false;$('#b').disabled=false;$('#m').textContent=t||''};
 $('#v').onchange=e=>{$('#p').type=e.target.checked?'text':'password'};
 $('#f').onsubmit=async e=>{ e.preventDefault(); $('#b').disabled=true; $('#m').textContent='確かめています…'; let j;
   try{ const r=await fetch('key.json',{cache:'no-store'}); if(!r.ok)throw 0; j=await r.json() }catch(x){$('#m').textContent='読み込めませんでした。電波のよい所でもう一度試してください。';$('#b').disabled=false;return}
   try{ const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(norm($('#p').value)),'PBKDF2',false,['deriveKey']);
     const kek=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:un(j.salt),iterations:j.iter},base,{name:'AES-GCM',length:256},false,['decrypt']);
     const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:un(j.iv)},kek,un(j.key));
-    const a=await crypto.subtle.importKey('raw',raw.slice(0,32),'AES-GCM',false,['decrypt']), h=await crypto.subtle.importKey('raw',raw.slice(32),{name:'HMAC',hash:'SHA-256'},false,['sign']);
-    await db('readwrite',s=>s.put({a,h},'k')) }catch(x){$('#m').textContent='合言葉が違います。';$('#b').disabled=false;return}
-  $('#p').value=''; $('#f').hidden=true; await enter() };
+    j=raw }catch(x){$('#m').textContent='合言葉が違います。';$('#b').disabled=false;return}
+  await db('readwrite',s=>{s.delete('k');return s.put(j,'raw')}).catch(()=>{});
+  await caches.open('box-key').then(c=>c.put(new URL('k',new URL('./',location.href)).href,new Response(j))).catch(()=>{});
+  $('#p').value=''; $('#f').hidden=true; await enter(j) };
 (async()=>{ if(!('serviceWorker' in navigator)||!crypto.subtle){$('#w').textContent='このブラウザでは開けません。Safariの通常のタブで開いてください。';return}
-  const lock=new URLSearchParams(location.search).has('lock'); let k; try{k=await db('readonly',s=>s.get('k'))}catch(x){}
-  if(k&&!lock)await enter(); else{ask(lock?'もう一度、合言葉を入れてください。':'');ready().catch(()=>{})} })();
+  const lock=new URLSearchParams(location.search).get('lock'); if(lock)history.replaceState(null,'',location.pathname+location.hash); let k; try{k=await db('readonly',s=>s.get('raw'))}catch(x){}
+  if(k)await enter(k); else{ask(lock?'もう一度、合言葉を入れてください。（'+lock+'）':'');ready().catch(()=>{})} })();
 }</script></body></html>
